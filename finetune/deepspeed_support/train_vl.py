@@ -396,6 +396,17 @@ class VLSFTDataset(Dataset):
         # new processor (transformers-hy4vl) does not (model computes it internally)
         position_ids = inputs["position_ids"].squeeze(0) if "position_ids" in inputs else None
 
+        # Truncating through an image/video would keep all of its pixel_values but
+        # only part of its placeholder tokens, and the model's forward raises
+        # "Image features and image tokens do not match". Skip such samples.
+        if self._truncation_cuts_media(inputs, input_ids):
+            logger.warning(
+                f"Sample {index} has {input_ids.shape[0]} tokens, more than max_seq_length="
+                f"{self.max_seq_length}, and truncation would cut into its image/video tokens; "
+                f"skipping it. Increase --max_seq_length or lower the image/video pixel limits."
+            )
+            return self._make_placeholder()
+
         # Truncate to max_seq_length
         seq_len = min(input_ids.shape[0], self.max_seq_length)
         input_ids = input_ids[:seq_len]
@@ -437,6 +448,21 @@ class VLSFTDataset(Dataset):
             result["mm_token_type_ids"] = mm_token_type_ids
 
         return result
+
+    def _truncation_cuts_media(self, inputs, input_ids):
+        """Return True if truncating to max_seq_length would drop image/video tokens."""
+        if input_ids.shape[0] <= self.max_seq_length:
+            return False
+        if "mm_token_type_ids" in inputs:
+            dropped = inputs["mm_token_type_ids"].squeeze(0)[self.max_seq_length:]
+            return bool((dropped != 0).any())
+        media_ids = [
+            self.tokenizer.convert_tokens_to_ids(tok)
+            for tok in (getattr(self.tokenizer, "image_token", None), getattr(self.tokenizer, "video_token", None))
+            if tok
+        ]
+        dropped = input_ids[self.max_seq_length:]
+        return any(bool((dropped == tid).any()) for tid in media_ids if tid is not None)
 
     def _make_placeholder(self):
         """Return a minimal valid sample when data processing fails."""
