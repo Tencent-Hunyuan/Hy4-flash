@@ -71,15 +71,22 @@ class HYV4FlashVLTemplate(Template):
     # HY4-Flash-VL image/video token IDs (from config.json)
     image_token_id = 120120
     video_token_id = 120124
+    # chat_template.jinja wraps every image/video pad block in these tokens.
+    image_start_token = '<｜hy_image\u2581start:opensource｜>'
+    image_end_token = '<｜hy_image\u2581end:opensource｜>'
+    video_start_token = '<｜hy_video\u2581start:opensource｜>'
+    video_end_token = '<｜hy_video\u2581end:opensource｜>'
     use_model = True
 
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
                     inputs: StdTemplateInputs) -> List[Context]:
+        # Same layout as chat_template.jinja: <start><pad...><end>. The -100/-200
+        # markers are expanded to the per-image/video pad tokens in _encode.
         assert media_type in {'image', 'video'}
         if media_type == 'image':
-            return [[-100]]
+            return [self.image_start_token, [-100], self.image_end_token]
         else:
-            return [[-200]]
+            return [self.video_start_token, [-200], self.video_end_token]
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
