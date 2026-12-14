@@ -115,18 +115,28 @@ def _apply_skip_grad_norm_patch():
     NCCL timeout/deadlock at optimizer step.
 
     When max_grad_norm=0 (no clipping), we fully skip the norm computation
-    by patching _get_norm_groups to return 0.0 immediately.
+    by patching _get_norm_groups to return 0.0 immediately. When clipping is
+    enabled (max_grad_norm > 0, i.e. the optimizer's clip_grad > 0) the real
+    norm is still computed: DeepSpeed clips with it, and a 0.0 norm would
+    silently turn clipping off.
     """
     import torch
     try:
         from deepspeed.runtime.zero.stage3 import DeepSpeedZeroOptimizer_Stage3
 
+        _orig_get_norm_groups = DeepSpeedZeroOptimizer_Stage3._get_norm_groups
+        if getattr(_orig_get_norm_groups, "_hyv4_skip_when_no_clip", False):
+            return
+
         def _skip_get_norm_groups(self):
+            if (getattr(self, "clip_grad", 0) or 0) > 0:
+                return _orig_get_norm_groups(self)
             return [torch.tensor(0.0)]
 
+        _skip_get_norm_groups._hyv4_skip_when_no_clip = True
         DeepSpeedZeroOptimizer_Stage3._get_norm_groups = _skip_get_norm_groups
         print("[HYV4 Patch] Patched DeepSpeedZeroOptimizer_Stage3._get_norm_groups "
-              "to skip grad norm computation (max_grad_norm=0).", flush=True)
+              "to skip grad norm computation when max_grad_norm=0.", flush=True)
     except ImportError:
         # DeepSpeed not available, skip
         pass
