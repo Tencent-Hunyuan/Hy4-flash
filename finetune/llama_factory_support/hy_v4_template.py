@@ -27,8 +27,16 @@ class HYV4VLPlugin(BasePlugin):
     """Multimodal plugin for HYV4-VL models in LLaMA Factory.
 
     Replaces <image> in messages with N copies of the real image placeholder
-    token, where N = image_grid_thw.prod() / merge_length.
+    token, where N = image_grid_thw.prod() / merge_length, wrapped in the
+    image start/end tokens (the same layout chat_template.jinja produces:
+    <hy_image start><hy_image pad>...<hy_image end>). Videos are handled the
+    same way with the video start/end tokens.
     """
+
+    image_start_token: str = "<｜hy_image\u2581start:opensource｜>"
+    image_end_token: str = "<｜hy_image\u2581end:opensource｜>"
+    video_start_token: str = "<｜hy_video\u2581start:opensource｜>"
+    video_end_token: str = "<｜hy_video\u2581end:opensource｜>"
 
     def _get_mm_inputs(self, images, videos, audios, processor):
         """Process images/videos through the HYV4VL image processor."""
@@ -91,7 +99,11 @@ class HYV4VLPlugin(BasePlugin):
                     image_seqlen = self._num_frame_tokens(grid_h, grid_w, merge_size)
                 else:
                     image_seqlen = 1
-                content = content.replace(IMAGE_PLACEHOLDER, self.image_token * image_seqlen, 1)
+                content = content.replace(
+                    IMAGE_PLACEHOLDER,
+                    self.image_start_token + self.image_token * image_seqlen + self.image_end_token,
+                    1,
+                )
                 num_image_tokens += 1
             if self.video_token is not None:
                 from llamafactory.extras.constants import VIDEO_PLACEHOLDER
@@ -101,7 +113,11 @@ class HYV4VLPlugin(BasePlugin):
                         video_seqlen = grid_t * self._num_frame_tokens(grid_h, grid_w, merge_size)
                     else:
                         video_seqlen = 1
-                    content = content.replace(VIDEO_PLACEHOLDER, self.video_token * video_seqlen, 1)
+                    content = content.replace(
+                        VIDEO_PLACEHOLDER,
+                        self.video_start_token + self.video_token * video_seqlen + self.video_end_token,
+                        1,
+                    )
                     num_video_tokens += 1
             message["content"] = content
         return messages
