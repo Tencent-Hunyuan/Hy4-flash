@@ -109,6 +109,24 @@ class HYV4VLPlugin(BasePlugin):
 # Register the custom plugin
 register_mm_plugin("hyv4_flash_vl", HYV4VLPlugin)
 
+# The official chat_template.jinja always ends the leading system turn with the
+# reasoning-mode marker, after any system prompt the sample provides.
+HYV4_FLASH_REASONING_MARKER = "<｜reasoning_mode:opensource｜>reasoning_effort:no_think"
+
+
+@dataclass
+class HYV4FlashTemplate(ReasoningTemplate):
+    """ReasoningTemplate that appends the reasoning-mode marker to the system turn.
+
+    Using the marker as ``default_system`` drops it whenever a sample has its
+    own system prompt, because LLaMA-Factory replaces the default instead of
+    extending it.
+    """
+
+    def _encode(self, tokenizer, messages, system, tools):
+        return super()._encode(tokenizer, messages, (system or "") + HYV4_FLASH_REASONING_MARKER, tools)
+
+
 # ---------------------------------------------------------------------------
 # HY4 Flash (MoE, pure text) chat template
 # Uses 'opensource' namespace for special tokens
@@ -116,11 +134,11 @@ register_mm_plugin("hyv4_flash_vl", HYV4VLPlugin)
 
 register_template(
     name="hy_v4_flash",
-    template_class=ReasoningTemplate,
+    template_class=HYV4FlashTemplate,
     format_user=StringFormatter(slots=["<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{content}}<｜hy_end:opensource｜><｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>"]),
     format_assistant=StringFormatter(slots=["{{content}}<｜hy_end:opensource｜>"]),
     format_system=StringFormatter(slots=["<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{content}}<｜hy_end:opensource｜>"]),
-    default_system="<｜reasoning_mode:opensource｜>reasoning_effort:no_think",
+    default_system="",
     format_prefix=EmptyFormatter(slots=[]),
     thought_words=("<think:opensource>", "</think:opensource>"),
     stop_words=["<｜hy_end:opensource｜>"],
@@ -134,11 +152,11 @@ register_template(
 
 register_template(
     name="hy_v4_flash_vl",
-    template_class=ReasoningTemplate,
+    template_class=HYV4FlashTemplate,
     format_user=StringFormatter(slots=["<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{content}}<｜hy_end:opensource｜><｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>"]),
     format_assistant=StringFormatter(slots=["{{content}}<｜hy_end:opensource｜>"]),
     format_system=StringFormatter(slots=["<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{content}}<｜hy_end:opensource｜>"]),
-    default_system="<｜reasoning_mode:opensource｜>reasoning_effort:no_think",
+    default_system="",
     format_prefix=EmptyFormatter(slots=[]),
     thought_words=("<think:opensource>", "</think:opensource>"),
     stop_words=["<｜hy_end:opensource｜>"],
