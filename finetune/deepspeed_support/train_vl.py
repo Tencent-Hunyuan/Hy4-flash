@@ -122,13 +122,44 @@ class TrainingArguments(transformers.TrainingArguments):
     optim: str = field(default="adamw_torch")
     tokenizer_name_or_path: Optional[str] = field(default=None)
     model_name_or_path: Optional[str] = field(default=None)
-    min_lr: float = field(
-        default=0.01,
-        metadata={"help": "The final learning rate at the end of the decay will be learning_rate * min_lr"}
+    min_lr: Optional[float] = field(
+        default=None,
+        metadata={"help": "Minimum learning rate (absolute value, e.g. 1e-6) for "
+                          "--lr_scheduler_type cosine_with_min_lr. If not set, the minimum "
+                          "learning rate is learning_rate * 0.01."}
     )
 
 
 IGNORE_INDEX = -100
+
+# Minimum learning rate as a fraction of learning_rate when --min_lr is not set.
+DEFAULT_MIN_LR_RATE = 0.01
+
+
+def build_lr_scheduler_kwargs(training_args):
+    """Return lr_scheduler_kwargs with the minimum learning rate for cosine_with_min_lr.
+
+    --min_lr is an absolute learning rate; the scheduler takes it as
+    min_lr_rate = min_lr / learning_rate. Without --min_lr the minimum is
+    learning_rate * DEFAULT_MIN_LR_RATE, unless lr_scheduler_kwargs already
+    sets min_lr or min_lr_rate. Other schedulers do not accept min_lr_rate,
+    so their kwargs are returned unchanged.
+    """
+    kwargs = dict(training_args.lr_scheduler_kwargs or {})
+    if training_args.lr_scheduler_type != "cosine_with_min_lr":
+        return kwargs
+    if training_args.min_lr is not None:
+        if training_args.min_lr > training_args.learning_rate:
+            raise ValueError(
+                f"--min_lr ({training_args.min_lr}) must not be larger than "
+                f"--learning_rate ({training_args.learning_rate})."
+            )
+        kwargs.pop("min_lr", None)
+        kwargs["min_lr_rate"] = training_args.min_lr / training_args.learning_rate
+    elif "min_lr" not in kwargs and "min_lr_rate" not in kwargs:
+        kwargs["min_lr_rate"] = DEFAULT_MIN_LR_RATE
+    return kwargs
+
 
 HY_START_ID = 120000
 HY_MIDDLE_ID = 120001
@@ -885,9 +916,7 @@ def train():
     model.is_parallelizable = True
     model.model_parallel = True
 
-    training_args.lr_scheduler_kwargs = {
-        'min_lr_rate': training_args.min_lr / training_args.learning_rate,
-    }
+    training_args.lr_scheduler_kwargs = build_lr_scheduler_kwargs(training_args)
 
     # Fix: DeepSpeed ZeRO-3 + gradient checkpointing compatibility
     if training_args.gradient_checkpointing and training_args.deepspeed:
