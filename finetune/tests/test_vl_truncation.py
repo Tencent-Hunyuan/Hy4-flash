@@ -132,6 +132,19 @@ def test_truncating_only_text_keeps_the_image(tmp_path):
     assert sample["pixel_values"].shape[0] == 16
 
 
+def test_truncating_the_assistant_end_marker_keeps_answer_labels(tmp_path):
+    # 2 text + 4 image + 2 text + 3 header + 1 answer token, then <hy_end>.
+    processor = FakeProcessor(n_image=4, n_tail=2)
+    full = _dataset(tmp_path, processor, max_seq_length=13)[0]
+    cropped = _dataset(tmp_path, processor, max_seq_length=12)[0]
+
+    assert full["labels"][-1].item() == train_vl.HY_END_ID
+    assert torch.equal(cropped["input_ids"], full["input_ids"][:-1])
+    assert torch.equal(cropped["labels"], full["labels"][:-1])
+    assert cropped["labels"][-1].item() == TEXT_ID
+    assert (cropped["labels"][:-1] == train_vl.IGNORE_INDEX).all()
+
+
 def test_short_sample_is_unchanged(tmp_path):
     ds = _dataset(tmp_path, FakeProcessor(n_image=4, n_tail=2), max_seq_length=64)
     sample = ds[0]
