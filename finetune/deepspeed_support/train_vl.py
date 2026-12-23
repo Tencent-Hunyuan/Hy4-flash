@@ -346,8 +346,10 @@ class VLSFTDataset(Dataset):
         # Build the text with chat template (not tokenized yet)
         text = self._build_text_from_messages(messages, reasoning_effort=reasoning_effort)
 
+        has_media = bool(image_paths or video_paths)
+
         if not text:
-            return self._make_placeholder()
+            return self._make_placeholder(with_media=has_media)
 
         # Determine modality and call processor
         try:
@@ -387,7 +389,7 @@ class VLSFTDataset(Dataset):
             inputs = self.processor(**processor_kwargs)
         except Exception as e:
             logger.warning(f"Processor failed for sample {index}: {e}")
-            return self._make_placeholder()
+            return self._make_placeholder(with_media=has_media)
 
         # Extract tensors (processor returns batch dim, squeeze it)
         input_ids = inputs["input_ids"].squeeze(0)  # [seq_len]
@@ -395,6 +397,17 @@ class VLSFTDataset(Dataset):
         # position_ids: optional — old processor (transformers-dev) returns it,
         # new processor (transformers-hy4vl) does not (model computes it internally)
         position_ids = inputs["position_ids"].squeeze(0) if "position_ids" in inputs else None
+
+        # Truncating through an image/video would keep all of its pixel_values but
+        # only part of its placeholder tokens, and the model's forward raises
+        # "Image features and image tokens do not match". Skip such samples.
+        if self._truncation_cuts_media(inputs, input_ids):
+            logger.warning(
+                f"Sample {index} has {input_ids.shape[0]} tokens, more than max_seq_length="
+                f"{self.max_seq_length}, and truncation would cut into its image/video tokens; "
+                f"skipping it. Increase --max_seq_length or lower the image/video pixel limits."
+            )
+            return self._make_placeholder(with_media=True)
 
         # Truncate to max_seq_length
         seq_len = min(input_ids.shape[0], self.max_seq_length)
@@ -438,8 +451,85 @@ class VLSFTDataset(Dataset):
 
         return result
 
-    def _make_placeholder(self):
-        """Return a minimal valid sample when data processing fails."""
+    def _truncation_cuts_media(self, inputs, input_ids):
+        """Return True if truncating to max_seq_length would drop image/video tokens."""
+        if input_ids.shape[0] <= self.max_seq_length:
+            return False
+        if "mm_token_type_ids" in inputs:
+            dropped = inputs["mm_token_type_ids"].squeeze(0)[self.max_seq_length:]
+            return bool((dropped != 0).any())
+        media_ids = [
+            self.tokenizer.convert_tokens_to_ids(tok)
+            for tok in (getattr(self.tokenizer, "image_token", None), getattr(self.tokenizer, "video_token", None))
+            if tok
+        ]
+        dropped = input_ids[self.max_seq_length:]
+        return any(bool((dropped == tid).any()) for tid in media_ids if tid is not None)
+
+    def _make_placeholder(self, with_media=False):
+        """Return a minimal valid sample, with all labels IGNORE_INDEX, for a dropped sample.
+
+        If the dropped sample had images or videos (``with_media=True``), the
+        placeholder carries a tiny real image, so the rank still runs the vision
+        tower on this step. Under DeepSpeed ZeRO-3 the vision tower's parameters
+        are gathered with a collective; a text-only placeholder would make this
+        rank skip the vision tower while the other ranks run it, and the job
+        hangs on that collective. Image and video share one vision tower, so an
+        image placeholder also keeps video batches aligned.
+
+        Text-only samples keep the text-only placeholder, so a text-only run
+        never starts running the vision tower on just one rank.
+        """
+        if not with_media:
+            return self._make_text_placeholder()
+        template = getattr(self, "_media_placeholder", None)
+        if template is None:
+            template = self._build_media_placeholder()
+            self._media_placeholder = template
+        # Fresh copies, so in-place changes later on never touch the cached template.
+        return {k: (v.clone() if torch.is_tensor(v) else v) for k, v in template.items()}
+
+    def _build_media_placeholder(self):
+        """Build a minimal image sample with the real processor, so pixel_values,
+        image_grid_thw, the image pad tokens and mm_token_type_ids agree.
+
+        Falls back to the text-only placeholder if the processor cannot build
+        one, or if even this sample does not fit in max_seq_length.
+        """
+        try:
+            messages = [{"role": "user", "content": [{"type": "image"}]}]
+            text = self._build_text_from_messages(messages, reasoning_effort='no_think')
+            tiny_image = Image.new("RGB", (32, 32), color=(128, 128, 128))
+            inputs = self.processor(text=text, images=[tiny_image], return_tensors="pt")
+            input_ids = inputs["input_ids"].squeeze(0)
+            if self._truncation_cuts_media(inputs, input_ids):
+                raise ValueError(
+                    f"the image placeholder has {input_ids.shape[0]} tokens, "
+                    f"more than max_seq_length={self.max_seq_length}"
+                )
+            seq_len = input_ids.shape[0]
+            result = {
+                "input_ids": input_ids,
+                "labels": torch.full((seq_len,), IGNORE_INDEX, dtype=torch.long),
+                "attention_mask": inputs["attention_mask"].squeeze(0),
+            }
+            if "position_ids" in inputs:
+                result["position_ids"] = inputs["position_ids"].squeeze(0)
+            for key in ("pixel_values", "image_grid_thw"):
+                if key in inputs:
+                    result[key] = inputs[key]
+            if "mm_token_type_ids" in inputs:
+                result["mm_token_type_ids"] = inputs["mm_token_type_ids"].squeeze(0)
+            return result
+        except Exception as e:
+            logger.warning(
+                f"Could not build an image placeholder ({e}); using a text-only placeholder. "
+                f"Under ZeRO-3 with image/video data this can desync the vision-tower collectives."
+            )
+            return self._make_text_placeholder()
+
+    def _make_text_placeholder(self):
+        """Text-only placeholder (no pixel_values)."""
         seq_len = min(2, self.max_seq_length)
         input_ids = torch.tensor([self.hy_start_id, self.hy_end_id], dtype=torch.long)[:seq_len]
         labels = torch.full((seq_len,), IGNORE_INDEX, dtype=torch.long)
