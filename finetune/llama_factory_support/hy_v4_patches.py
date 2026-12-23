@@ -181,11 +181,22 @@ _TOKENIZER_FILES = [
 ]
 
 def _copy_tokenizer_to_checkpoint(tokenizer_dir: str, checkpoint_dir: str):
-    """Copy tokenizer files from tokenizer_dir to checkpoint_dir."""
+    """Copy tokenizer files from tokenizer_dir that checkpoint_dir does not have.
+
+    Files written by save_pretrained are never overwritten. The saved
+    config.json describes the model that was actually trained (Engram disabled
+    by Patch 3); replacing it with the base config.json would re-enable Engram
+    layers whose weights are not in the checkpoint, so they would be randomly
+    initialized when the checkpoint is loaded.
+    """
+    copied = []
     for fname in _TOKENIZER_FILES:
         src = os.path.join(tokenizer_dir, fname)
-        if os.path.isfile(src):
-            shutil.copy(src, os.path.join(checkpoint_dir, fname))
+        dst = os.path.join(checkpoint_dir, fname)
+        if os.path.isfile(src) and not os.path.exists(dst):
+            shutil.copy(src, dst)
+            copied.append(fname)
+    return copied
 
 # ============================================================================
 # LLaMA Factory Callback: integrates patch 2 (tokenizer copy) into the

@@ -589,18 +589,34 @@ _CHECKPOINT_FILES = [
 ]
 
 
+def copy_missing_checkpoint_files(src_dir, output_dir):
+    """Copy tokenizer/processor files the checkpoint does not already have.
+
+    Files written by save_pretrained are never overwritten. In particular the
+    saved config.json describes the model that was actually trained (Engram
+    disabled); replacing it with the base config.json would re-enable Engram
+    layers whose weights are not in the checkpoint, so they would be randomly
+    initialized when the checkpoint is loaded.
+    """
+    copied = []
+    for fname in _CHECKPOINT_FILES:
+        src = os.path.join(src_dir, fname)
+        dst = os.path.join(output_dir, fname)
+        if os.path.isfile(src) and not os.path.exists(dst):
+            shutil.copy(src, dst)
+            copied.append(fname)
+    return copied
+
+
 class CustomSaveCallback(TrainerCallback):
-    """Copy tokenizer and config files when saving checkpoints."""
+    """Copy tokenizer and config files missing from saved checkpoints."""
 
     def on_save(self, args, state, control, **kwargs):
         if not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0:
             output_dir = os.path.join(
                 args.output_dir, f"{PREFIX_CHECKPOINT_DIR}-{state.global_step}"
             )
-            for fname in _CHECKPOINT_FILES:
-                src = os.path.join(args.tokenizer_name_or_path, fname)
-                if os.path.isfile(src):
-                    shutil.copy(src, os.path.join(output_dir, fname))
+            copy_missing_checkpoint_files(args.tokenizer_name_or_path, output_dir)
         return control
 
 
@@ -699,7 +715,8 @@ def train():
     if _has_weights:
         print(f"Loading VL model from: {training_args.model_name_or_path}")
         # Disable Engram during training to avoid ~59 GiB Embedding OOM.
-        # The config.json is kept intact so inference can still use Engram.
+        # The Engram weights are then not part of the trained model, so saved
+        # checkpoints keep this config (CustomSaveCallback does not overwrite it).
         _config = transformers.AutoConfig.from_pretrained(
             training_args.model_name_or_path, trust_remote_code=True
         )
