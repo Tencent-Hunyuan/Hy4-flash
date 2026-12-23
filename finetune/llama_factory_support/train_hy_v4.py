@@ -12,6 +12,12 @@ This script:
 import sys
 import os
 
+# Offline clusters cannot reach HF Hub for `kernels-community/*` repos; newer
+# transformers builds kernelize in from_pretrained by default (USE_HUB_KERNELS=YES),
+# which raises "could not verify publisher trust status" at model load. Disable it
+# (must be set before transformers is imported), matching deepspeed_support/train_vl.py.
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
+
 # Add current directory to path so patches can be imported
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 

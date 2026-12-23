@@ -329,10 +329,15 @@ def _apply_shard_loading_patch():
         if config is None:
             return config
         text_cfg = getattr(config, 'text_config', config)
-        if hasattr(text_cfg, 'engram_layer_ids') and text_cfg.engram_layer_ids is not None:
-            old_val = text_cfg.engram_layer_ids
-            text_cfg.engram_layer_ids = None
-            print(f"[HYV4 Patch] Disabled Engram (set engram_layer_ids=None) for training.", flush=True)
+        # PR 50903 renamed `engram_layer_ids` to `ple_layer_ids`; newer checkpoints
+        # key Engram on the latter (engram_layer_ids is then None). Disable BOTH
+        # names so old and new checkpoints are both handled, matching the
+        # deepspeed_support/train_vl.py behaviour. Missing either one leaves the
+        # ~59 GiB PLE/Engram table enabled -> ZeRO-3 all-gather OOM.
+        for _attr in ('engram_layer_ids', 'ple_layer_ids'):
+            if getattr(text_cfg, _attr, None) is not None:
+                setattr(text_cfg, _attr, None)
+                print(f"[HYV4 Patch] Disabled Engram (set {_attr}=None) for training.", flush=True)
         return config
 
     def _fsdp_load(pretrained_model_name_or_path, *args, **kwargs):

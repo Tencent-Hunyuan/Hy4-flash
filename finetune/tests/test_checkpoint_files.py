@@ -1,9 +1,11 @@
-"""Saved checkpoints must keep the config.json written by save_pretrained.
+"""Saved checkpoints must keep the config.json written by save_pretrained (PR#7 / Issue #6).
 
-Training disables Engram (engram_layer_ids=None), so the Engram weights are
-not saved. If the save callbacks overwrite the checkpoint's config.json with
-the base model's, loading the checkpoint re-creates the Engram layers with
-randomly initialized weights.
+Training disables Engram (engram_layer_ids/ple_layer_ids=None), so the Engram
+weights are not saved. If the save callbacks overwrite the checkpoint's
+config.json with the base model's (Engram enabled), loading the checkpoint
+re-creates the Engram layers with randomly initialized weights. Both callbacks
+must therefore copy only the files the checkpoint lacks and never replace the
+saved config.json.
 
 Run with:  python -m pytest finetune/tests
 """
@@ -43,12 +45,13 @@ def dirs(tmp_path):
     _write_json(base / "config.json", BASE_CONFIG)
     _write_json(base / "tokenizer_config.json", {"tokenizer_class": "TokenizersBackend"})
     (base / "chat_template.jinja").write_text("{{ messages }}")
-    # what save_pretrained wrote for the model that was trained
+    # what save_pretrained wrote for the model that was trained (Engram off)
     _write_json(ckpt / "config.json", TRAINED_CONFIG)
     return base, out, ckpt
 
 
 def _assert_checkpoint(ckpt):
+    # the trained config survives: Engram stays disabled on reload
     assert _read_json(ckpt / "config.json") == TRAINED_CONFIG
     # files the checkpoint lacks are still copied
     assert (ckpt / "tokenizer_config.json").is_file()
@@ -75,3 +78,18 @@ def test_llama_factory_save_callback_keeps_saved_config(dirs):
     callback = hy_v4_patches.HYV4PatchCallback(tokenizer_dir=str(base))
     callback.on_save(args, types.SimpleNamespace(global_step=10), None)
     _assert_checkpoint(ckpt)
+
+
+def test_engram_disabled_under_both_field_names():
+    """PR 50903 renamed `engram_layer_ids` -> `ple_layer_ids`; every training
+    path must disable BOTH, otherwise a new checkpoint keeps the ~59 GiB
+    PLE/Engram table enabled (ZeRO-3 all-gather OOM)."""
+    sources = [
+        os.path.join(FINETUNE, "deepspeed_support", "train_vl.py"),
+        os.path.join(FINETUNE, "llama_factory_support", "hy_v4_patches.py"),
+        os.path.join(FINETUNE, "ms_swift_support", "hy_v4_flash_swift_patches.py"),
+    ]
+    for path in sources:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        assert "'engram_layer_ids', 'ple_layer_ids'" in text, path

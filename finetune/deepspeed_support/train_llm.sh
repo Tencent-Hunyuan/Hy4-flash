@@ -7,6 +7,7 @@
 # contain <image>/<video> tags, so the ViT is never invoked during forward.
 
 NET_TYPE="high"
+export USE_HUB_KERNELS=NO
 export NCCL_DEBUG=WARN
 export NCCL_P2P_LEVEL=NVL
 export NCCL_IB_TIMEOUT=24

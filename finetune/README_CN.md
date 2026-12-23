@@ -513,7 +513,7 @@ pip install ms-swift
 - `deepspeed`: DeepSpeed 配置文件路径，脚本中默认使用 `../deepspeed_support/ds_zero3_offload.json`；全量微调推荐 ZeRO-3 + Offload
 - `fsdp`: FSDP 配置文件路径（JSON），LoRA 微调推荐使用 FSDP；与 DeepSpeed 二选一
 - `gradient_checkpointing`: 是否开启梯度重计算
-- `max_grad_norm`: 梯度裁剪阈值
+- `max_grad_norm`: 梯度裁剪阈值。`0` 表示关闭裁剪（随包配置默认值，此时会跳过 ZeRO-3 全局梯度范数计算以节省显存并提速）。设为 `>0` 开启裁剪时，ZeRO-3 + Offload 下需计算完整梯度范数，会带来一次显存尖峰，显存紧张时可能 OOM——此时请相应降低 `cutoff_len`/序列长度或增加卡数。注意 ms-swift 的 LoRA 脚本默认 `--max_grad_norm 1.0`，从 FSDP 切换到 ZeRO-3 时会触发此计算
 
 > **分布式策略选择建议：**
 > - **FSDP**：推荐用于 LoRA 微调，兼容性好，配置简单

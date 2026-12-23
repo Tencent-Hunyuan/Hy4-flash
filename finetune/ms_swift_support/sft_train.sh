@@ -50,6 +50,9 @@ else
 fi
 
 export DISABLE_VERSION_CHECK=1
+# Transformers' kernel hub tries to reach the network to verify publisher trust
+# (kernels-community/liger-kernels) and crashes on an offline cluster. Disable it.
+export USE_HUB_KERNELS=NO
 
 # -------------------- Node Configuration --------------------
 export HOST_GPU_NUM=8
@@ -105,6 +108,7 @@ if [ ${NODES} -gt 1 ] && [ -z "${_WORKER_MODE:-}" ]; then
          export NCCL_IB_TC=160; \
          export NCCL_PXN_DISABLE=1; \
          export DISABLE_VERSION_CHECK=1; \
+         export USE_HUB_KERNELS=NO; \
          export IP_LIST='${IP_LIST}'; \
          export _WORKER_MODE=1; \
          cd ${SCRIPT_DIR}; \
