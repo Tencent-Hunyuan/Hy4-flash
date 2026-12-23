@@ -266,14 +266,29 @@ logger.info(
 # ============================================================================
 
 def _apply_skip_grad_norm_patch():
+    """Skip the ZeRO-3 grad norm computation when gradient clipping is off.
+
+    With --max_grad_norm 0 the norm is only logged, and computing it under
+    ZeRO-3 + CPU offload is very slow. With --max_grad_norm > 0 (the
+    optimizer's clip_grad > 0) DeepSpeed clips with this norm, so the real
+    value is still computed; returning 0.0 there would silently disable
+    clipping.
+    """
     try:
         from deepspeed.runtime.zero.stage3 import DeepSpeedZeroOptimizer_Stage3
 
+        _orig_get_norm_groups = DeepSpeedZeroOptimizer_Stage3._get_norm_groups
+        if getattr(_orig_get_norm_groups, "_hyv4_skip_when_no_clip", False):
+            return
+
         def _skip_get_norm_groups(self):
+            if (getattr(self, "clip_grad", 0) or 0) > 0:
+                return _orig_get_norm_groups(self)
             return [torch.tensor(0.0)]
 
+        _skip_get_norm_groups._hyv4_skip_when_no_clip = True
         DeepSpeedZeroOptimizer_Stage3._get_norm_groups = _skip_get_norm_groups
-        logger.info("[HYV4-Flash Patch 2] Patched grad norm skip.")
+        logger.info("[HYV4-Flash Patch 2] Patched grad norm skip (only when max_grad_norm=0).")
     except ImportError:
         logger.info("[HYV4-Flash Patch 2] DeepSpeed not available, skipping.")
 
