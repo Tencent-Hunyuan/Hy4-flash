@@ -34,6 +34,9 @@ Data format (jsonl):
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Offline clusters cannot reach HF Hub for `kernels-community/*` repos; newer
+# transformers builds kernelize in from_pretrained by default (USE_HUB_KERNELS=YES).
+os.environ.setdefault("USE_HUB_KERNELS", "NO")
 import json
 import torch
 import shutil
@@ -671,6 +674,7 @@ _CHECKPOINT_FILES = [
     'tokenizer_config.json',
     'tokenizer.json',
     'chat_template.jinja',
+    'processor_config.json',
     'preprocessor_config.json',
     'video_preprocessor_config.json',
     'hy.tiktoken',
@@ -810,9 +814,15 @@ def train():
         _config = transformers.AutoConfig.from_pretrained(
             training_args.model_name_or_path, trust_remote_code=True
         )
-        if hasattr(_config, 'text_config') and hasattr(_config.text_config, 'engram_layer_ids'):
-            _config.text_config.engram_layer_ids = None
-            print("[HY4-VL] Disabled Engram (set text_config.engram_layer_ids=None) for training.")
+        # PR 50903 renamed `engram_layer_ids` to `ple_layer_ids`; newer checkpoints
+        # key Engram on the latter (engram_layer_ids is then None). Disable BOTH
+        # names so old and new checkpoints are both handled — missing either one
+        # leaves the ~59 GiB PLE/Engram table enabled -> ZeRO-3 all-gather OOM.
+        _text_cfg = getattr(_config, 'text_config', _config)
+        for _engram_attr in ('engram_layer_ids', 'ple_layer_ids'):
+            if getattr(_text_cfg, _engram_attr, None) is not None:
+                setattr(_text_cfg, _engram_attr, None)
+                print(f"[HY4-VL] Disabled Engram (set text_config.{_engram_attr}=None) for training.")
 
         model = transformers.AutoModelForImageTextToText.from_pretrained(
             training_args.model_name_or_path,

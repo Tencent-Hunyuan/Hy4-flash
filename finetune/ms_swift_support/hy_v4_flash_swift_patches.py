@@ -311,11 +311,16 @@ def _apply_shard_loading_patch():
         entirely, avoiding the RuntimeError during weight loading.
         """
         text_config = getattr(config, 'text_config', config)
-        old_ids = getattr(text_config, 'engram_layer_ids', None)
-        if old_ids is not None:
-            text_config.engram_layer_ids = None
-            print(f"[HYV4-Flash Patch 3] _disable_engram: set engram_layer_ids=None "
-                  f"(was {old_ids})", flush=True)
+        # PR 50903 renamed `engram_layer_ids` to `ple_layer_ids`; newer checkpoints
+        # key Engram on the latter (engram_layer_ids is then None). Disable BOTH
+        # names so old and new checkpoints are both handled. Missing either one
+        # leaves the ~59 GiB PLE/Engram table enabled -> ZeRO-3 all-gather OOM.
+        for _attr in ('engram_layer_ids', 'ple_layer_ids'):
+            old_ids = getattr(text_config, _attr, None)
+            if old_ids is not None:
+                setattr(text_config, _attr, None)
+                print(f"[HYV4-Flash Patch 3] _disable_engram: set {_attr}=None "
+                      f"(was {old_ids})", flush=True)
 
     def _disable_router_logits_if_needed(model):
         if hasattr(model, 'config') and getattr(model.config, 'output_router_logits', False):

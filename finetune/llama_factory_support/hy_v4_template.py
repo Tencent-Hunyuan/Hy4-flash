@@ -61,11 +61,12 @@ class HYV4VLPlugin(BasePlugin):
                     video_fps=getattr(processor, "video_fps", 2.0),
                     video_maxlen=getattr(processor, "video_maxlen", 128),
                 )["videos"]
-                import inspect
-                if "videos" in inspect.signature(video_processor.preprocess).parameters:
-                    mm_inputs.update(video_processor(images=None, videos=videos_data, return_tensors="pt"))
-                else:
-                    mm_inputs.update(video_processor(videos_data, return_tensors="pt"))
+                # HYV4VLVideoProcessor.__call__(videos, **kwargs) accepts `videos`
+                # as a keyword and does NOT accept an `images` kwarg (its InitKwargs
+                # validation rejects it -> TypeError). Passing `videos=` (no
+                # `images=None`) keeps both the new video processor and older
+                # processors that take (images=None, videos=None) working.
+                mm_inputs.update(video_processor(videos=videos_data, return_tensors="pt"))
         return mm_inputs
 
     @staticmethod

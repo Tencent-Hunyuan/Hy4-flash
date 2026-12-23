@@ -513,7 +513,7 @@ Key parameters in the launch scripts are as follows:
 - `deepspeed`: DeepSpeed configuration file path; the scripts default to `../deepspeed_support/ds_zero3_offload.json`; ZeRO-3 + Offload is recommended for full fine-tuning
 - `fsdp`: FSDP configuration file path (JSON); recommended for LoRA fine-tuning; mutually exclusive with DeepSpeed
 - `gradient_checkpointing`: Whether to enable gradient checkpointing
-- `max_grad_norm`: Gradient clipping threshold
+- `max_grad_norm`: Gradient clipping threshold. `0` disables clipping (the shipped default; the ZeRO-3 global gradient-norm computation is then skipped to save memory and speed things up). Setting it `>0` enables clipping, which under ZeRO-3 + Offload requires computing the full gradient norm and causes a one-time memory spike that may OOM on tight-memory setups — lower `cutoff_len`/sequence length or add GPUs accordingly. Note that ms-swift's LoRA scripts default to `--max_grad_norm 1.0`, so switching a LoRA run from FSDP to ZeRO-3 triggers this computation
 
 > **Distributed Strategy Recommendations:**
 > - **FSDP**: Recommended for LoRA fine-tuning, good compatibility and simple configuration
