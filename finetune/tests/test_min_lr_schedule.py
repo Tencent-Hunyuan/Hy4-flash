@@ -66,6 +66,27 @@ def test_min_lr_rate_in_lr_scheduler_kwargs_is_kept(tmp_path):
     assert _learning_rates(args)[-1] == pytest.approx(1e-6)
 
 
+@pytest.mark.parametrize("minimum", ["-0.00001", "nan", "inf", "-inf"])
+def test_invalid_min_lr_is_rejected_before_scheduling(tmp_path, minimum):
+    args = _args(tmp_path, "--lr_scheduler_type", "cosine_with_min_lr", f"--min_lr={minimum}")
+    with pytest.raises(ValueError, match="min_lr"):
+        train_vl.build_lr_scheduler_kwargs(args)
+
+
+@pytest.mark.parametrize("rate", [float("nan"), float("inf")])
+def test_nonfinite_base_rate_with_explicit_floor(tmp_path, rate):
+    args = _args(tmp_path, "--lr_scheduler_type", "cosine_with_min_lr", "--min_lr", "0")
+    args.learning_rate = rate
+    with pytest.raises(ValueError, match="learning_rate"):
+        train_vl.build_lr_scheduler_kwargs(args)
+
+
+def test_zero_learning_rate_with_zero_floor_stays_zero(tmp_path):
+    args = _args(tmp_path, "--lr_scheduler_type", "cosine_with_min_lr", "--min_lr", "0")
+    args.learning_rate = 0.0
+    assert _learning_rates(args) == [0.0] * (STEPS + 1)
+
+
 def test_min_lr_above_learning_rate_is_rejected(tmp_path):
     args = _args(tmp_path, "--lr_scheduler_type", "cosine_with_min_lr", "--min_lr", "1e-4")
     with pytest.raises(ValueError, match="min_lr"):
