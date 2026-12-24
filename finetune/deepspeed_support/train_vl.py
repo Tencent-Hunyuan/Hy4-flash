@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # transformers builds kernelize in from_pretrained by default (USE_HUB_KERNELS=YES).
 os.environ.setdefault("USE_HUB_KERNELS", "NO")
 import json
+import math
 import torch
 import shutil
 import logging
@@ -152,13 +153,20 @@ def build_lr_scheduler_kwargs(training_args):
     if training_args.lr_scheduler_type != "cosine_with_min_lr":
         return kwargs
     if training_args.min_lr is not None:
+        if not math.isfinite(training_args.min_lr) or training_args.min_lr < 0:
+            raise ValueError("--min_lr must be finite and non-negative.")
+        if not math.isfinite(training_args.learning_rate):
+            raise ValueError("--learning_rate must be finite when setting --min_lr.")
         if training_args.min_lr > training_args.learning_rate:
             raise ValueError(
                 f"--min_lr ({training_args.min_lr}) must not be larger than "
                 f"--learning_rate ({training_args.learning_rate})."
             )
         kwargs.pop("min_lr", None)
-        kwargs["min_lr_rate"] = training_args.min_lr / training_args.learning_rate
+        # A zero base rate admits only a zero floor. Avoid dividing 0 by 0.
+        kwargs["min_lr_rate"] = (
+            training_args.min_lr / training_args.learning_rate if training_args.learning_rate else 0.0
+        )
     elif "min_lr" not in kwargs and "min_lr_rate" not in kwargs:
         kwargs["min_lr_rate"] = DEFAULT_MIN_LR_RATE
     return kwargs
