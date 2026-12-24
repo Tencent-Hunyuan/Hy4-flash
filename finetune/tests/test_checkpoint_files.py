@@ -58,13 +58,18 @@ def _assert_checkpoint(ckpt):
     assert (ckpt / "chat_template.jinja").is_file()
 
 
-def test_deepspeed_save_callback_keeps_saved_config(dirs):
+@pytest.mark.parametrize("explicit_tokenizer", [True, False])
+def test_deepspeed_save_callback_keeps_saved_config(dirs, explicit_tokenizer):
     pytest.importorskip("peft")
     sys.path.insert(0, os.path.join(FINETUNE, "deepspeed_support"))
     import train_vl
 
     base, out, ckpt = dirs
-    args = types.SimpleNamespace(output_dir=str(out), tokenizer_name_or_path=str(base))
+    args = types.SimpleNamespace(
+        output_dir=str(out),
+        tokenizer_name_or_path=str(base) if explicit_tokenizer else None,
+        model_name_or_path=str(out) if explicit_tokenizer else str(base),
+    )
     train_vl.CustomSaveCallback().on_save(args, types.SimpleNamespace(global_step=10), None)
     _assert_checkpoint(ckpt)
 

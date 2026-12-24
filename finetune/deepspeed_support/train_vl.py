@@ -744,7 +744,8 @@ class CustomSaveCallback(TrainerCallback):
             output_dir = os.path.join(
                 args.output_dir, f"{PREFIX_CHECKPOINT_DIR}-{state.global_step}"
             )
-            copy_missing_checkpoint_files(args.tokenizer_name_or_path, output_dir)
+            src_dir = args.tokenizer_name_or_path or args.model_name_or_path
+            copy_missing_checkpoint_files(src_dir, output_dir)
         return control
 
 
