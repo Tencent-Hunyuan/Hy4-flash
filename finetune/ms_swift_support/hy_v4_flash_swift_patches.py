@@ -65,7 +65,25 @@ from swift.template.utils import Context, findall
 from typing import List, Literal, Optional
 from PIL import Image as PILImage
 
-class HYV4FlashVLTemplate(Template):
+# The official chat_template.jinja always ends the leading system turn with the
+# reasoning-mode marker, after any system prompt the sample provides.
+HYV4_FLASH_REASONING_MARKER = '<｜reasoning_mode:opensource｜>reasoning_effort:no_think'
+
+
+class HYV4FlashTemplate(Template):
+    """Template that appends the reasoning-mode marker to the system turn.
+
+    Using the marker as ``default_system`` drops it whenever a sample (or
+    ``--system``) has its own system prompt, because ms-swift replaces the
+    default instead of extending it.
+    """
+
+    def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
+        system = super()._get_system(inputs)
+        return (system or '') + HYV4_FLASH_REASONING_MARKER
+
+
+class HYV4FlashVLTemplate(HYV4FlashTemplate):
     """Multimodal template for HY4-Flash-VL models in ms-swift."""
 
     # HY4-Flash-VL image/video token IDs (from config.json)
@@ -187,7 +205,7 @@ class HYV4FlashVLTemplate(Template):
 
 # Register hy_v4_flash_vl template with HYV4FlashVLTemplate for multimodal support
 # Token format: <｜hy_start:opensource｜>{role}<｜hy_middle:opensource｜>{content}<｜hy_end:opensource｜>
-# default_system injects the reasoning_mode system prompt (same as LLaMA Factory).
+# The template class appends the reasoning_mode marker to the system turn (same as LLaMA Factory).
 # non_thinking_prefix inserts an empty <think></think> block before assistant responses
 # in no_think mode, matching the format the model was trained with.
 register_template(
@@ -198,7 +216,6 @@ register_template(
         prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜><｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
         chat_sep=['<｜hy_end:opensource｜>'],
         suffix=['<｜hy_end:opensource｜>'],
-        default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
         non_thinking_prefix='<think:opensource></think:opensource>',
         template_cls=HYV4FlashVLTemplate,
     ),
@@ -214,8 +231,8 @@ register_template(
         prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜><｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
         chat_sep=['<｜hy_end:opensource｜>'],
         suffix=['<｜hy_end:opensource｜>'],
-        default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
         non_thinking_prefix='<think:opensource></think:opensource>',
+        template_cls=HYV4FlashTemplate,
     ),
     exist_ok=True,
 )
