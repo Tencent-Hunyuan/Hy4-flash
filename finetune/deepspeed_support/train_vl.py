@@ -443,6 +443,10 @@ class VLSFTDataset(Dataset):
             )
             return self._make_placeholder(with_media=True)
 
+        # Find complete turns before truncation can remove the final <hy_end>.
+        # The label slice below clips each turn to the retained tokens.
+        boundaries = self._find_assistant_turn_boundaries(input_ids)
+
         # Truncate to max_seq_length
         seq_len = min(input_ids.shape[0], self.max_seq_length)
         input_ids = input_ids[:seq_len]
@@ -452,7 +456,6 @@ class VLSFTDataset(Dataset):
 
         # Build labels with loss masking (only compute loss on assistant turns)
         labels = torch.full_like(input_ids, IGNORE_INDEX)
-        boundaries = self._find_assistant_turn_boundaries(input_ids)
         for middle_pos, end_pos in boundaries:
             end_pos = min(end_pos, seq_len - 1)
             if middle_pos + 1 < seq_len:
