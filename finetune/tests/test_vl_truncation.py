@@ -145,6 +145,20 @@ def test_truncating_the_assistant_end_marker_keeps_answer_labels(tmp_path):
     assert (cropped["labels"][:-1] == train_vl.IGNORE_INDEX).all()
 
 
+def test_collator_pads_processor_masks_without_masking_real_end_tokens(tmp_path):
+    short = _dataset(tmp_path, FakeProcessor(n_image=4, n_tail=1), max_seq_length=64)[0]
+    long = _dataset(tmp_path, FakeProcessor(n_image=4, n_tail=3), max_seq_length=64)[0]
+    long["attention_mask"][0] = 0
+
+    # The last real token and the new padding share an ID but have different masks.
+    batch = train_vl.VLDataCollator(pad_token_id=train_vl.HY_END_ID)([short, long])
+    end = len(short["input_ids"]) - 1
+    assert batch["input_ids"][0, end:].tolist() == [train_vl.HY_END_ID] * 3
+    assert batch["attention_mask"].dtype == torch.bool
+    assert batch["attention_mask"][0, end:].tolist() == [True, False, False]
+    assert torch.equal(batch["attention_mask"][1], long["attention_mask"].bool())
+
+
 def test_short_sample_is_unchanged(tmp_path):
     ds = _dataset(tmp_path, FakeProcessor(n_image=4, n_tail=2), max_seq_length=64)
     sample = ds[0]
