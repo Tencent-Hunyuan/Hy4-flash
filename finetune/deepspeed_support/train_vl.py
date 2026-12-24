@@ -609,7 +609,11 @@ class VLDataCollator:
         labels = torch.nn.utils.rnn.pad_sequence(
             labels, batch_first=True, padding_value=IGNORE_INDEX
         )
-        attention_mask = input_ids.ne(self.pad_token_id)
+        # A real token can share the padding ID. Only mask the new padding
+        # in addition to positions already masked by the processor.
+        attention_mask = torch.nn.utils.rnn.pad_sequence(
+            attention_mask, batch_first=True, padding_value=0
+        ).bool()
 
         batch = {
             "input_ids": input_ids,
