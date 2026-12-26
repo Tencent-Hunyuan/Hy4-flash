@@ -12,6 +12,7 @@ import os
 import sys
 
 import pytest
+from PIL import Image
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("transformers")
@@ -64,13 +65,16 @@ class FakeProcessor:
         return out
 
 
-def _dataset(tmp_path, processor, max_seq_length, images=("missing.jpg",)):
+def _dataset(tmp_path, processor, max_seq_length, images=None):
+    if images is None:
+        Image.new("RGB", (64, 64)).save(tmp_path / "sample.png")
+        images = ("sample.png",)
     data = tmp_path / "data.jsonl"
     data.write_text(json.dumps({
         "messages": [{"role": "user", "content": "<image>hi"}, {"role": "assistant", "content": "ok"}],
         "images": list(images),
     }) + "\n")
-    return train_vl.VLSFTDataset(str(data), processor, max_seq_length=max_seq_length)
+    return train_vl.VLSFTDataset(str(data), processor, max_seq_length=max_seq_length, image_base_dir=str(tmp_path))
 
 
 def _image_tokens(sample):
@@ -84,6 +88,18 @@ def test_truncation_through_image_does_not_leave_mismatched_features(tmp_path, w
     # every image feature row (4 patches per token here) needs its placeholder token
     assert _image_tokens(sample) * 4 == sample["pixel_values"].shape[0]
     assert (sample["labels"] == train_vl.IGNORE_INDEX).all()
+
+
+@pytest.mark.parametrize("image", ["missing.png", "broken.png"])
+def test_unreadable_image_does_not_supervise_a_gray_substitute(tmp_path, image):
+    (tmp_path / "broken.png").write_bytes(b"not an image")
+    ds = _dataset(tmp_path, FakeProcessor(n_image=4, n_tail=2), max_seq_length=64, images=[image])
+    sample = ds[0]
+
+    assert (sample["labels"] == train_vl.IGNORE_INDEX).all()
+    assert _image_tokens(sample) == 1
+    assert sample["pixel_values"].shape[0] == 4
+    assert sample["image_grid_thw"].tolist() == [[1, 2, 2]]
 
 
 def test_dropped_media_sample_still_carries_an_image(tmp_path):

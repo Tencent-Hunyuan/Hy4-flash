@@ -263,13 +263,10 @@ class VLSFTDataset(Dataset):
         images = []
         for p in image_paths:
             full_path = self._resolve_path(p)
-            try:
-                img = Image.open(full_path).convert("RGB")
-                images.append(img)
-            except Exception as e:
-                logger.warning(f"Failed to load image {full_path}: {e}")
-                # Create a small placeholder image
-                images.append(Image.new("RGB", (224, 224), color=(128, 128, 128)))
+            # Let __getitem__ mask the sample on failure instead of supervising
+            # the original answer against a substitute image.
+            with Image.open(full_path) as img:
+                images.append(img.convert("RGB"))
         return images
 
     def _find_assistant_turn_boundaries(self, token_ids):
