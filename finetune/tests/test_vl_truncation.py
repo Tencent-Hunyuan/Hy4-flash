@@ -73,6 +73,28 @@ def _dataset(tmp_path, processor, max_seq_length, images=("missing.jpg",)):
     return train_vl.VLSFTDataset(str(data), processor, max_seq_length=max_seq_length)
 
 
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig"])
+def test_dataset_counts_records_instead_of_blank_lines(tmp_path, encoding):
+    data = tmp_path / "mixed.jsonl"
+    rows = [json.dumps({"messages": [{"role": "user", "content": text}]},
+                       ensure_ascii=False) for text in ["第一条", "second"]]
+    data.write_text(rows[0] + "\n \t\n" + rows[1] + "\n\n", encoding=encoding)
+    ds = train_vl.VLSFTDataset(str(data), FakeProcessor(n_image=0, n_tail=1))
+
+    assert len(ds) == 2
+    assert [json.loads(line) for line in ds.data_list] == [json.loads(row) for row in rows]
+    for index in range(len(ds)):
+        assert ds[index]["input_ids"].numel() > 0
+
+
+def test_dataset_keeps_invalid_nonblank_records_visible(tmp_path):
+    data = tmp_path / "invalid.jsonl"
+    data.write_text("not json\n", encoding="utf-8")
+    ds = train_vl.VLSFTDataset(str(data), FakeProcessor(n_image=0, n_tail=1))
+    with pytest.raises(json.JSONDecodeError):
+        ds[0]
+
+
 def _image_tokens(sample):
     return int((sample["input_ids"] == IMAGE_ID).sum())
 
