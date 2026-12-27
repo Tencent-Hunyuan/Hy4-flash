@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # transformers builds kernelize in from_pretrained by default (USE_HUB_KERNELS=YES).
 os.environ.setdefault("USE_HUB_KERNELS", "NO")
 import json
+import re
 import torch
 import shutil
 import logging
@@ -314,39 +315,21 @@ class VLSFTDataset(Dataset):
         This ensures chat_template's render_content() correctly emits image/video pad tokens.
         Messages already using list-of-dict content are left unchanged.
         """
-        IMAGE_PLACEHOLDER = "<image>"
-        VIDEO_PLACEHOLDER = "<video>"
         normalized = []
         for msg in messages:
             content = msg.get("content", "")
-            # Only transform string content that contains placeholders
-            if isinstance(content, str) and (IMAGE_PLACEHOLDER in content or VIDEO_PLACEHOLDER in content):
+            if isinstance(content, str) and ("<image>" in content or "<video>" in content):
                 parts = []
-                remaining = content
-                while remaining:
-                    img_idx = remaining.find(IMAGE_PLACEHOLDER)
-                    vid_idx = remaining.find(VIDEO_PLACEHOLDER)
-                    # Find the earliest placeholder
-                    candidates = []
-                    if img_idx != -1:
-                        candidates.append((img_idx, IMAGE_PLACEHOLDER, "image"))
-                    if vid_idx != -1:
-                        candidates.append((vid_idx, VIDEO_PLACEHOLDER, "video"))
-                    if not candidates:
-                        # No more placeholders, add remaining text
-                        text_part = remaining.strip()
-                        if text_part:
-                            parts.append({"type": "text", "text": text_part})
-                        break
-                    # Pick the earliest one
-                    candidates.sort(key=lambda x: x[0])
-                    idx, placeholder, media_type = candidates[0]
-                    # Add text before the placeholder
-                    before = remaining[:idx].strip()
-                    if before:
-                        parts.append({"type": "text", "text": before})
-                    parts.append({"type": media_type})
-                    remaining = remaining[idx + len(placeholder):]
+                start = 0
+                for match in re.finditer(r"<(image|video)>", content):
+                    text = content[start:match.start()].strip()
+                    if text:
+                        parts.append({"type": "text", "text": text})
+                    parts.append({"type": match.group(1)})
+                    start = match.end()
+                tail = content[start:].strip()
+                if tail:
+                    parts.append({"type": "text", "text": tail})
                 normalized.append({**msg, "content": parts})
             else:
                 normalized.append(msg)
