@@ -90,6 +90,29 @@ def test_truncation_through_image_does_not_leave_mismatched_features(tmp_path, w
     assert (sample["labels"] == train_vl.IGNORE_INDEX).all()
 
 
+@pytest.mark.parametrize(
+    "content,images,videos",
+    [
+        ("<image><image>describe", ["sample.png"], []),
+        ("<image>describe", [], []),
+        ("describe", ["sample.png"], []),
+        ([{"type": "video"}], ["sample.png"], []),
+        ("<image><video>compare", ["sample.png"], []),
+        ("<video>describe", [], ["a.mp4", "b.mp4"]),
+    ],
+)
+def test_mismatched_media_counts_skip_supervision(tmp_path, content, images, videos):
+    ds = _dataset(tmp_path, FakeProcessor(n_image=4, n_tail=2), max_seq_length=64)
+    record = json.loads(ds.data_list[0])
+    record["messages"][0]["content"] = content
+    record.update(images=images, videos=videos)
+    ds.data_list[0] = json.dumps(record)
+
+    sample = ds[0]
+    assert (sample["labels"] == train_vl.IGNORE_INDEX).all()
+    assert ("pixel_values" in sample) == bool(images or videos)
+
+
 @pytest.mark.parametrize("image", ["missing.png", "broken.png"])
 def test_unreadable_image_does_not_supervise_a_gray_substitute(tmp_path, image):
     (tmp_path / "broken.png").write_bytes(b"not an image")
