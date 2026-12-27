@@ -245,8 +245,8 @@ class VLSFTDataset(Dataset):
 
     def _load_data(self, data_file):
         logger.info(f'Loading data: {data_file}')
-        with open(data_file, 'r', encoding='utf8') as f:
-            data_list = f.readlines()
+        with open(data_file, 'r', encoding='utf-8-sig') as f:
+            data_list = [line for line in f if not line.isspace()]
         logger.info(f"Loaded {len(data_list)} samples")
         return data_list
 
