@@ -111,3 +111,44 @@ def test_matches_chat_template_jinja(template_type, system, messages):
     full = ([{"role": "system", "content": system}] if system is not None else []) + messages
     ref = tok.apply_chat_template(full, tokenize=True, return_dict=True, reasoning_effort="no_think")["input_ids"]
     assert list(ids) == list(ref)
+
+
+HIGH_MARKER = "<｜reasoning_mode:opensource｜>reasoning_effort:high"
+COT_TURN = [
+    {"role": "user", "content": "hello"},
+    {"role": "assistant", "content": "<think:opensource>greet back</think:opensource>bonjour"},
+]
+
+
+@pytest.mark.parametrize("template_type", TEMPLATES)
+@pytest.mark.parametrize("system", [None, "Be brief."], ids=["no-system", "system"])
+def test_reasoning_sample_gets_high_marker_and_one_think_block(template_type, system):
+    # chat_template.jinja keeps the reasoning only with reasoning_effort=high,
+    # and the turn must not get an extra empty think block in front of it.
+    tok = _tiny_tokenizer()
+    ids = _encode(_template(tok, template_type), system, COT_TURN)
+    expected = (START + "system" + MIDDLE + (system or "") + HIGH_MARKER + END
+                + START + "user" + MIDDLE + "hello" + END
+                + START + "assistant" + MIDDLE + "<think:opensource>greet back</think:opensource>bonjour" + END)
+    assert tok.decode(ids) == expected
+
+
+@pytest.mark.parametrize("template_type", TEMPLATES)
+def test_empty_think_block_keeps_no_think_marker(template_type):
+    tok = _tiny_tokenizer()
+    messages = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": THINK + "bonjour"}]
+    ids = _encode(_template(tok, template_type), None, messages)
+    assert tok.decode(ids) == _expected(None, TURN)
+
+
+@pytest.mark.skipif(not os.environ.get("HY_V4_FLASH_TOKENIZER_DIR"), reason="HY_V4_FLASH_TOKENIZER_DIR not set")
+@pytest.mark.parametrize("template_type", TEMPLATES)
+def test_reasoning_sample_matches_chat_template_jinja(template_type):
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained(os.environ["HY_V4_FLASH_TOKENIZER_DIR"])
+    ids = _encode(_template(tok, template_type), "Be brief.", COT_TURN)
+    full = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "bonjour", "reasoning_content": "greet back"}]
+    ref = tok.apply_chat_template(full, tokenize=True, return_dict=True, reasoning_effort="high")["input_ids"]
+    assert list(ids) == list(ref)

@@ -13,6 +13,7 @@ Usage:
 
 import os
 import gc
+import re
 import json as _json
 import logging
 from typing import Any, Dict
@@ -68,6 +69,24 @@ from PIL import Image as PILImage
 # The official chat_template.jinja always ends the leading system turn with the
 # reasoning-mode marker, after any system prompt the sample provides.
 HYV4_FLASH_REASONING_MARKER = '<｜reasoning_mode:opensource｜>reasoning_effort:no_think'
+HYV4_FLASH_HIGH_REASONING_MARKER = '<｜reasoning_mode:opensource｜>reasoning_effort:high'
+HYV4_FLASH_THINK_BEGIN = '<think:opensource>'
+HYV4_FLASH_THINK_END = '</think:opensource>'
+HYV4_FLASH_EMPTY_THINK = HYV4_FLASH_THINK_BEGIN + HYV4_FLASH_THINK_END
+_THINK_BLOCK = re.compile(re.escape(HYV4_FLASH_THINK_BEGIN) + r'(.*?)' + re.escape(HYV4_FLASH_THINK_END), re.DOTALL)
+
+
+def _has_reasoning(messages) -> bool:
+    """True if an assistant turn carries a non-empty <think:opensource> block."""
+    for message in messages:
+        if message.get('role') != 'assistant':
+            continue
+        content = message.get('content')
+        parts = content if isinstance(content, list) else [content]
+        for part in parts:
+            if isinstance(part, str) and any(text.strip() for text in _THINK_BLOCK.findall(part)):
+                return True
+    return False
 
 
 class HYV4FlashTemplate(Template):
@@ -76,11 +95,26 @@ class HYV4FlashTemplate(Template):
     Using the marker as ``default_system`` drops it whenever a sample (or
     ``--system``) has its own system prompt, because ms-swift replaces the
     default instead of extending it.
+
+    chat_template.jinja keeps reasoning only with ``reasoning_effort=high``, so a
+    sample whose assistant turns carry reasoning gets the ``high`` marker; every
+    other sample gets ``no_think``. The think tags are <think:opensource> and
+    </think:opensource>, not ms-swift's default <think> and </think>.
     """
 
     def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
         system = super()._get_system(inputs)
-        return (system or '') + HYV4_FLASH_REASONING_MARKER
+        marker = HYV4_FLASH_HIGH_REASONING_MARKER if _has_reasoning(inputs.messages) else HYV4_FLASH_REASONING_MARKER
+        return (system or '') + marker
+
+    def _add_non_thinking_prefix(self, inputs, thinking_prefix=HYV4_FLASH_THINK_BEGIN, non_thinking_prefix=None):
+        # A turn that already opens with <think:opensource> must not get a second, empty block.
+        super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix,
+                                         non_thinking_prefix=non_thinking_prefix)
+
+    def _remove_thinking_content(self, content: str, thinking_suffix=HYV4_FLASH_THINK_END) -> str:
+        # chat_template.jinja renders a history turn with empty think tags.
+        return HYV4_FLASH_EMPTY_THINK + content.split(thinking_suffix)[-1].strip()
 
 
 class HYV4FlashVLTemplate(HYV4FlashTemplate):

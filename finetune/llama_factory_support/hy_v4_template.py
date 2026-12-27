@@ -5,6 +5,7 @@ This module registers templates for the HY4 Flash model (hy_v4_flash).
 The Flash model uses 'opensource' namespace for special tokens.
 """
 
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Optional, TYPE_CHECKING
@@ -129,6 +130,17 @@ register_mm_plugin("hyv4_flash_vl", HYV4VLPlugin)
 # The official chat_template.jinja always ends the leading system turn with the
 # reasoning-mode marker, after any system prompt the sample provides.
 HYV4_FLASH_REASONING_MARKER = "<｜reasoning_mode:opensource｜>reasoning_effort:no_think"
+HYV4_FLASH_HIGH_REASONING_MARKER = "<｜reasoning_mode:opensource｜>reasoning_effort:high"
+_THINK_BLOCK = re.compile(r"<think:opensource>(.*?)</think:opensource>", re.DOTALL)
+
+
+def has_reasoning(messages) -> bool:
+    """True if an assistant turn carries a non-empty <think:opensource> block."""
+    return any(
+        message.get("role") == "assistant"
+        and any(text.strip() for text in _THINK_BLOCK.findall(message.get("content") or ""))
+        for message in messages
+    )
 
 
 @dataclass
@@ -138,10 +150,15 @@ class HYV4FlashTemplate(ReasoningTemplate):
     Using the marker as ``default_system`` drops it whenever a sample has its
     own system prompt, because LLaMA-Factory replaces the default instead of
     extending it.
+
+    chat_template.jinja keeps reasoning only with ``reasoning_effort=high``, so a
+    sample whose assistant turns carry reasoning gets the ``high`` marker; every
+    other sample gets ``no_think``.
     """
 
     def _encode(self, tokenizer, messages, system, tools):
-        return super()._encode(tokenizer, messages, (system or "") + HYV4_FLASH_REASONING_MARKER, tools)
+        marker = HYV4_FLASH_HIGH_REASONING_MARKER if has_reasoning(messages) else HYV4_FLASH_REASONING_MARKER
+        return super()._encode(tokenizer, messages, (system or "") + marker, tools)
 
 
 # ---------------------------------------------------------------------------
