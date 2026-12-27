@@ -24,6 +24,22 @@ IMAGE_ID = 120120
 TEXT_ID = 7
 
 
+def test_normalize_legacy_media_preserves_order_and_text():
+    legacy = {"role": "user", "content": "  first <video><image> 中 <image> last  ", "id": 2}
+    plain = {"role": "assistant", "content": "  <image_pad>  "}
+    structured = {"role": "user", "content": [{"type": "image"}]}
+    result = train_vl.VLSFTDataset._normalize_messages([legacy, plain, structured])
+    assert result == [
+        {"role": "user", "id": 2, "content": [
+            {"type": "text", "text": "first"}, {"type": "video"}, {"type": "image"},
+            {"type": "text", "text": "中"}, {"type": "image"}, {"type": "text", "text": "last"},
+        ]},
+        plain,
+        structured,
+    ]
+    assert isinstance(legacy["content"], str)
+
+
 class FakeTokenizer:
     pad_token_id = 120002
     image_token = "<image_pad>"
