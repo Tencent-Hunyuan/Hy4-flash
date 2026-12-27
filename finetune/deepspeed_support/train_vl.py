@@ -263,13 +263,10 @@ class VLSFTDataset(Dataset):
         images = []
         for p in image_paths:
             full_path = self._resolve_path(p)
-            try:
-                img = Image.open(full_path).convert("RGB")
-                images.append(img)
-            except Exception as e:
-                logger.warning(f"Failed to load image {full_path}: {e}")
-                # Create a small placeholder image
-                images.append(Image.new("RGB", (224, 224), color=(128, 128, 128)))
+            # Let __getitem__ mask the sample on failure instead of supervising
+            # the original answer against a substitute image.
+            with Image.open(full_path) as img:
+                images.append(img.convert("RGB"))
         return images
 
     def _find_assistant_turn_boundaries(self, token_ids):
@@ -367,8 +364,8 @@ class VLSFTDataset(Dataset):
     def __getitem__(self, index):
         data = json.loads(self.data_list[index])
         messages = data.get('messages', [])
-        image_paths = data.get('images', [])
-        video_paths = data.get('videos', [])
+        image_paths = data.get('images') or []
+        video_paths = data.get('videos') or []
 
         # Read reasoning_effort from data; default to 'no_think' for data without reasoning_content
         reasoning_effort = data.get('reasoning_effort', 'no_think')
@@ -376,11 +373,19 @@ class VLSFTDataset(Dataset):
         # Normalize legacy <image>/<video> string placeholders to multimodal content format
         # so that chat_template correctly emits image/video pad tokens
         messages = self._normalize_messages(messages)
+        has_media = bool(image_paths or video_paths)
+        # Check each modality before decoding files or expanding the media tokens.
+        parts = [
+            part.get("type")
+            for message in messages if isinstance(message.get("content"), list)
+            for part in message["content"] if isinstance(part, dict)
+        ]
+        if parts.count("image") != len(image_paths) or parts.count("video") != len(video_paths):
+            logger.warning(f"Sample {index} has mismatched media placeholders and paths; skipping it.")
+            return self._make_placeholder(with_media=has_media)
 
         # Build the text with chat template (not tokenized yet)
         text = self._build_text_from_messages(messages, reasoning_effort=reasoning_effort)
-
-        has_media = bool(image_paths or video_paths)
 
         if not text:
             return self._make_placeholder(with_media=has_media)
