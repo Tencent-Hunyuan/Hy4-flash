@@ -88,3 +88,49 @@ def test_matches_chat_template_jinja(system, messages):
     full = ([{"role": "system", "content": system}] if system else []) + messages
     ref = tokenizer.apply_chat_template(full, tokenize=True, return_dict=True, reasoning_effort="no_think")["input_ids"]
     assert ids == list(ref)
+
+
+HIGH_MARKER = "<｜reasoning_mode:opensource｜>reasoning_effort:high"
+COT_TURN = [
+    {"role": "user", "content": "hello"},
+    {"role": "assistant", "content": "<think:opensource>greet back</think:opensource>bonjour"},
+]
+
+
+def _render_thinking(tokenizer, template_name, messages, system):
+    data_args = DataArguments(template=template_name, enable_thinking=True)
+    template = get_template_and_fix_tokenizer(tokenizer, data_args)
+    pairs = template.encode_multiturn(tokenizer, messages, system=system)
+    return [i for prompt, response in pairs for i in prompt + response]
+
+
+@pytest.mark.parametrize("template_name", ["hy_v4_flash", "hy_v4_flash_vl"])
+@pytest.mark.parametrize("system", [None, "Be brief."], ids=["no-system", "system"])
+def test_reasoning_sample_gets_high_marker(template_name, system):
+    # chat_template.jinja keeps the reasoning only with reasoning_effort=high.
+    tokenizer = _tiny_tokenizer()
+    ids = _render_thinking(tokenizer, template_name, COT_TURN, system)
+    expected = (START + "system" + MIDDLE + (system or "") + HIGH_MARKER + END
+                + START + "user" + MIDDLE + "hello" + END
+                + START + "assistant" + MIDDLE + "<think:opensource>greet back</think:opensource>bonjour" + END)
+    assert tokenizer.decode(ids) == expected
+
+
+@pytest.mark.parametrize("template_name", ["hy_v4_flash", "hy_v4_flash_vl"])
+def test_empty_think_block_keeps_no_think_marker(template_name):
+    tokenizer = _tiny_tokenizer()
+    messages = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": THINK + "bonjour"}]
+    ids = _render_thinking(tokenizer, template_name, messages, None)
+    assert tokenizer.decode(ids) == _expected(None, TURN)
+
+
+@pytest.mark.skipif(not os.environ.get("HY_V4_FLASH_TOKENIZER_DIR"), reason="HY_V4_FLASH_TOKENIZER_DIR not set")
+def test_reasoning_sample_matches_chat_template_jinja():
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(os.environ["HY_V4_FLASH_TOKENIZER_DIR"])
+    ids = _render_thinking(tokenizer, "hy_v4_flash", COT_TURN, "Be brief.")
+    full = [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "hello"},
+            {"role": "assistant", "content": "bonjour", "reasoning_content": "greet back"}]
+    ref = tokenizer.apply_chat_template(full, tokenize=True, return_dict=True, reasoning_effort="high")["input_ids"]
+    assert ids == list(ref)
